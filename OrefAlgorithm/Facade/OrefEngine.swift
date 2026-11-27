@@ -75,9 +75,24 @@ public struct OrefSettings: Equatable {
     public var adjustmentFactor: Double = 0.8
     public var autosensMin: Double = 0.7
     public var autosensMax: Double = 1.2
+    public var highTempTargetRaisesSensitivity = false
+    public var lowTempTargetLowersSensitivity = false
+    public var halfBasalExerciseTarget: Double = 160
 
     public init(maxBasal: Double, maxBolus: Double, maxIOB: Double) {
         self.maxBasal = maxBasal; self.maxBolus = maxBolus; self.maxIOB = maxIOB
+    }
+}
+
+/// A temporary target (Trio "temp target"). With the sensitivity options on, a high target
+/// makes oref treat you as more insulin-sensitive (Trio's exercise mode), a low one as less.
+public struct OrefTempTarget: Equatable {
+    public let start: Date
+    public let durationMinutes: Double
+    public let low: Double
+    public let high: Double
+    public init(start: Date, durationMinutes: Double, low: Double, high: Double) {
+        self.start = start; self.durationMinutes = durationMinutes; self.low = low; self.high = high
     }
 }
 
@@ -108,6 +123,7 @@ public struct OrefInputs {
     public var tddLast24h: Double?
     public var tddAverage: Double?
     public var microBolusAllowed: Bool
+    public var tempTarget: OrefTempTarget?
 
     public init(now: Date, glucose: [OrefGlucose], doses: [OrefDose], carbs: [OrefCarb], basal: [OrefScheduleEntry],
                 isf: [OrefScheduleEntry], carbRatio: [OrefScheduleEntry], targets: [OrefTargetEntry], settings: OrefSettings,
@@ -115,6 +131,7 @@ public struct OrefInputs {
         self.now = now; self.glucose = glucose; self.doses = doses; self.carbs = carbs; self.basal = basal; self.isf = isf
         self.carbRatio = carbRatio; self.targets = targets; self.settings = settings; self.currentTemp = currentTemp
         self.reservoir = reservoir; self.tddLast24h = tddLast24h; self.tddAverage = tddAverage; self.microBolusAllowed = microBolusAllowed
+        self.tempTarget = nil
     }
 }
 
@@ -179,6 +196,10 @@ public enum OrefEngine {
         preferences.adjustmentFactor = dec(s.adjustmentFactor)
         preferences.autosensMin = dec(s.autosensMin)
         preferences.autosensMax = dec(s.autosensMax)
+        preferences.highTemptargetRaisesSensitivity = s.highTempTargetRaisesSensitivity
+        preferences.lowTemptargetLowersSensitivity = s.lowTempTargetLowersSensitivity
+        preferences.exerciseMode = s.highTempTargetRaisesSensitivity
+        preferences.halfBasalExerciseTarget = dec(s.halfBasalExerciseTarget)
 
         let pumpSettings = PumpSettings(insulinActionCurve: dec(s.insulinDurationHours), maxBolus: dec(s.maxBolus), maxBasal: dec(s.maxBasal))
         let basalProfile = sortedByStart(input.basal).map {
@@ -194,9 +215,16 @@ public enum OrefEngine {
             BGTargetEntry(low: dec($0.low), high: dec($0.high), start: clockString($0.startMinutes), offset: $0.startMinutes)
         })
 
+        var tempTargets: [TempTarget] = []
+        if let t = input.tempTarget {
+            tempTargets = [TempTarget(name: "Loop override", createdAt: t.start, targetTop: dec(t.high), targetBottom: dec(t.low),
+                                      duration: dec(t.durationMinutes), enteredBy: "Loop", reason: "Loop override",
+                                      isPreset: false, enabled: true, halfBasalTarget: dec(s.halfBasalExerciseTarget))]
+        }
+
         let profile = try ProfileGenerator.generate(
             pumpSettings: pumpSettings, bgTargets: bgTargets, basalProfile: basalProfile, isf: isf,
-            preferences: preferences, carbRatios: carbRatios, tempTargets: [], clock: clock)
+            preferences: preferences, carbRatios: carbRatios, tempTargets: tempTargets, clock: clock)
 
         // History (newest first, as oref expects)
         let glucose = input.glucose.sorted { $0.date > $1.date }.map { g -> BloodGlucose in
@@ -215,9 +243,9 @@ public enum OrefEngine {
             let treatments = try IobHistory.calcTempTreatments(
                 history: pumpHistory.map { $0.computedEvent() }, profile: profile, clock: clock, autosens: nil, zeroTempDuration: nil)
             let r8 = try AutosensGenerator.generate(glucose: glucose, pumpHistory: pumpHistory, basalProfile: basalProfile, profile: profile,
-                                                    carbs: carbs, tempTargets: [], maxDeviations: 96, clock: clock, precomputedTreatments: treatments)
+                                                    carbs: carbs, tempTargets: tempTargets, maxDeviations: 96, clock: clock, precomputedTreatments: treatments)
             let r24 = try AutosensGenerator.generate(glucose: glucose, pumpHistory: pumpHistory, basalProfile: basalProfile, profile: profile,
-                                                     carbs: carbs, tempTargets: [], maxDeviations: 288, clock: clock, precomputedTreatments: treatments)
+                                                     carbs: carbs, tempTargets: tempTargets, maxDeviations: 288, clock: clock, precomputedTreatments: treatments)
             autosens = r8.ratio < r24.ratio ? r8 : r24
         }
 
