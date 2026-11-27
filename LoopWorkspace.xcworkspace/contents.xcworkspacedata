@@ -76,6 +76,9 @@
       location = "container:OverrideAssetsWatchApp.xcassets">
    </FileRef>
    <FileRef
+      location = "group:OrefAlgorithm">
+   </FileRef>
+   <FileRef
       location = "group:Loop/Loop.xcodeproj">
    </FileRef>
    <FileRef

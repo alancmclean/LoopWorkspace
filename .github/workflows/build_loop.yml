@@ -209,6 +209,10 @@ jobs:
           submodules: recursive
           ref: ${{ env.TARGET_BRANCH }}
 
+      # OpenAPS (oref) algorithm from Trio (MIT), pinned in OrefAlgorithm/trio-source.txt
+      - name: Fetch Trio algorithm
+        run: ./Scripts/fetch_trio_algorithm.sh
+
       # Customize Loop: Download and apply patches
       - name: Customize Loop
         run: |
