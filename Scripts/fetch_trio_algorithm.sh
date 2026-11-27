@@ -2,7 +2,12 @@
 # Fetch the OpenAPS (oref) algorithm sources from Trio (MIT) into OrefAlgorithm/TrioSources.
 set -euo pipefail
 cd "$(dirname "$0")/../OrefAlgorithm"
-source <(grep -E '^(repo|commit)=' trio-source.txt)
+# Plain sed (not `source <(...)`): macOS's bash 3.2 can't source a process substitution.
+repo=$(sed -n 's/^repo=//p' trio-source.txt | tr -d '\r"' | head -1)
+commit=$(sed -n 's/^commit=//p' trio-source.txt | tr -d '\r"' | head -1)
+if [ -z "$repo" ] || [ -z "$commit" ]; then
+  echo "trio-source.txt must contain repo= and commit= lines" >&2; exit 1
+fi
 if [ -f TrioSources/.commit ] && [ "$(cat TrioSources/.commit)" = "$commit" ]; then
   echo "Trio algorithm already at $commit"; exit 0
 fi
