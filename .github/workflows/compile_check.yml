@@ -1,0 +1,57 @@
+name: Compile check
+
+# Builds Loop for the iOS Simulator without signing and runs the adaptive-adjustments
+# unit tests. No certificates, no TestFlight upload: just compiler errors and test results.
+on:
+  workflow_dispatch:
+  push:
+    branches: [adaptive-adjustments]
+
+concurrency:
+  group: compile-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - name: Select Xcode version
+        run: "sudo xcode-select --switch /Applications/Xcode_27.1.app/Contents/Developer"
+
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Fetch Trio algorithm
+        run: ./Scripts/fetch_trio_algorithm.sh
+
+      - name: Build for simulator (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
+            -destination 'generic/platform=iOS Simulator' -configuration Debug \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Unit tests (adaptive adjustments, weekly report)
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+" | head -1 | grep -oE "[0-9A-F-]{36}")
+          echo "Simulator $UDID"
+          xcodebuild test -workspace LoopWorkspace.xcworkspace -scheme Loop \
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/WeeklyReportTests 2>&1 \
+            | tee test.log | grep -E "error:|Test Case .*(passed|failed)|XCTAssert|TEST (SUCCEEDED|FAILED)|Executed" || true
+          grep -q "TEST SUCCEEDED" test.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: compile-check-logs
+          path: |
+            build.log
+            test.log
+          if-no-files-found: ignore
