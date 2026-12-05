@@ -17,8 +17,9 @@ concurrency:
 env:
   # Tests launch the app in the simulator. Unsigned, it starts without its entitlements
   # (app group, HealthKit) and crashes before tests connect. Ad-hoc ("-") signing embeds
-  # the entitlements and needs no certificate or profile for the simulator.
-  SIM_SIGNING: CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES
+  # the entitlements and needs no certificate or profile for the simulator. The team is a
+  # placeholder: the bundle ID is built from it (com.<team>.loopkit), and blank breaks launch.
+  SIM_SIGNING: CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=CITEST0000 PROVISIONING_PROFILE_SPECIFIER= CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES
 
 jobs:
   compile:
