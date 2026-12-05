@@ -7,6 +7,9 @@ on:
   push:
     branches: [adaptive-adjustments]
 
+permissions:
+  contents: write   # to publish screenshots to the ci-screenshots branch
+
 concurrency:
   group: compile-check-${{ github.ref }}
   cancel-in-progress: true
@@ -28,6 +31,7 @@ jobs:
         run: ./Scripts/fetch_trio_algorithm.sh
 
       - name: Build for simulator (no signing)
+        id: build
         run: |
           set -o pipefail
           xcodebuild -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
@@ -35,16 +39,62 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
           grep -q "BUILD SUCCEEDED" build.log
 
-      - name: Unit tests (adaptive adjustments, weekly report)
+      - name: Pick simulator
+        id: sim
+        if: always() && steps.build.outcome == 'success'
         run: |
-          set -o pipefail
           UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "Simulator $UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Unit tests (adaptive adjustments, weekly report)
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          set -o pipefail
           xcodebuild test -workspace LoopWorkspace.xcworkspace -scheme Loop \
-            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO \
+            -destination "id=${{ steps.sim.outputs.udid }}" CODE_SIGNING_ALLOWED=NO \
             -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/WeeklyReportTests 2>&1 \
             | tee test.log | grep -E "error:|Test Case .*(passed|failed)|XCTAssert|TEST (SUCCEEDED|FAILED)|Executed" || true
-          grep -q "TEST SUCCEEDED" test.log
+          if ! grep -q "TEST SUCCEEDED" test.log; then
+            echo "::group::Why the tests failed"
+            grep -nE "error|Error|failed|Failed|crash|Crash|Unable|Could not|not configured|Testing cancelled" test.log | grep -v "warning:" | head -120
+            echo "--- last 80 lines ---"
+            tail -80 test.log
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Render home screenshots
+        if: always() && steps.build.outcome == 'success'
+        run: |
+          mkdir -p "$PWD/screenshots"
+          xcodebuild test -workspace LoopWorkspace.xcworkspace -scheme Loop \
+            -destination "id=${{ steps.sim.outputs.udid }}" CODE_SIGNING_ALLOWED=NO \
+            -only-testing:LoopTests/HomeScreenshotTests \
+            TEST_RUNNER_SNAPSHOT_DIR="$PWD/screenshots" 2>&1 | tee snapshot.log \
+            | grep -E "error:|Test Case .*(passed|failed|skipped)|TEST (SUCCEEDED|FAILED)" || true
+          ls -la screenshots
+          if ! ls screenshots/*.png >/dev/null 2>&1; then
+            echo "::group::Why no screenshots"
+            grep -nE "error|failed|skipped|crash" snapshot.log | head -60
+            tail -60 snapshot.log
+            echo "::endgroup::"
+            exit 1
+          fi
+
+      - name: Publish screenshots to the ci-screenshots branch
+        if: always() && hashFiles('screenshots/*.png') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LOOP_SHA=$(git -C Loop rev-parse HEAD)
+          cd screenshots
+          printf "workspace %s\nloop %s\nrun %s/%s/actions/runs/%s\n" "$GITHUB_SHA" "$LOOP_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > INFO.txt
+          git init -q
+          git checkout -q -b ci-screenshots
+          git add .
+          git -c user.name="compile-check" -c user.email="compile-check@users.noreply.github.com" commit -qm "Home screenshots for Loop ${LOOP_SHA:0:7}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" ci-screenshots
 
       - name: Upload logs
         if: always()
@@ -54,4 +104,5 @@ jobs:
           path: |
             build.log
             test.log
+            snapshot.log
           if-no-files-found: ignore
