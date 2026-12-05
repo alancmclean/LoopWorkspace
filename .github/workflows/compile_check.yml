@@ -39,28 +39,30 @@ jobs:
       - name: Fetch Trio algorithm
         run: ./Scripts/fetch_trio_algorithm.sh
 
-      - name: Build for simulator (no signing)
-        id: build
-        run: |
-          set -o pipefail
-          xcodebuild -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
-            -destination 'generic/platform=iOS Simulator' -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          grep -q "BUILD SUCCEEDED" build.log
-
       - name: Pick simulator
         id: sim
-        if: always() && steps.build.outcome == 'success'
         run: |
           UDID=$(xcrun simctl list devices available | grep -E "iPhone [0-9]+" | head -1 | grep -oE "[0-9A-F-]{36}")
           echo "Simulator $UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
+      # One build, in the form the tests run: the app plus its test bundle, ad-hoc signed.
+      # (A separate generic-simulator build of the LoopWorkspace scheme kept failing on plugin
+      # frameworks and wasn't needed.)
+      - name: Build app and tests for the simulator
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
+            -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING 2>&1 \
+            | tee build.log | grep -E "error:|TEST BUILD (SUCCEEDED|FAILED)|BUILD (SUCCEEDED|FAILED)" || true
+          grep -qE "TEST BUILD SUCCEEDED|BUILD SUCCEEDED" build.log
+
       - name: Unit tests (adaptive adjustments, weekly report)
         if: always() && steps.build.outcome == 'success'
         run: |
           set -o pipefail
-          xcodebuild test -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
+          xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
             -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING \
             -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/WeeklyReportTests 2>&1 \
             | tee test.log | grep -E "error:|Test Case .*(passed|failed)|XCTAssert|TEST (SUCCEEDED|FAILED)|Executed" || true
@@ -80,7 +82,7 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         run: |
           mkdir -p "$PWD/screenshots"
-          xcodebuild test -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
+          xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
             -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING \
             -only-testing:LoopTests/HomeScreenshotTests \
             TEST_RUNNER_SNAPSHOT_DIR="$PWD/screenshots" 2>&1 | tee snapshot.log \
