@@ -54,8 +54,14 @@ jobs:
         run: |
           set -o pipefail
           DEST="id=${{ steps.sim.outputs.udid }}"
-          xcodebuild build -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
-            -destination "$DEST" $SIM_SIGNING 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          # Xcode sometimes embeds the plugin frameworks before they're finished ("did not contain
+          # an Info.plist"); a second, incremental pass gets past it. Real errors fail both times.
+          for attempt in 1 2; do
+            xcodebuild build -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
+              -destination "$DEST" $SIM_SIGNING 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+            grep -q "BUILD SUCCEEDED" build.log && break
+            echo "Build attempt $attempt failed"
+          done
           grep -q "BUILD SUCCEEDED" build.log
           xcodebuild build-for-testing -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
             -destination "$DEST" $SIM_SIGNING 2>&1 | tee build-tests.log | grep -E "error:|TEST BUILD (SUCCEEDED|FAILED)" || true
