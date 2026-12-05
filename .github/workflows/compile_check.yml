@@ -46,17 +46,20 @@ jobs:
           echo "Simulator $UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
 
-      # One build, in the form the tests run: the app plus its test bundle, ad-hoc signed.
-      # (A separate generic-simulator build of the LoopWorkspace scheme kept failing on plugin
-      # frameworks and wasn't needed.)
+      # Build everything for this one simulator (not "any simulator", which built two
+      # architectures and kept failing on plugin frameworks), ad-hoc signed, then the test
+      # bundle on top. The test steps run without rebuilding.
       - name: Build app and tests for the simulator
         id: build
         run: |
           set -o pipefail
+          DEST="id=${{ steps.sim.outputs.udid }}"
+          xcodebuild build -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme LoopWorkspace \
+            -destination "$DEST" $SIM_SIGNING 2>&1 | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "BUILD SUCCEEDED" build.log
           xcodebuild build-for-testing -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
-            -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING 2>&1 \
-            | tee build.log | grep -E "error:|TEST BUILD (SUCCEEDED|FAILED)|BUILD (SUCCEEDED|FAILED)" || true
-          grep -qE "TEST BUILD SUCCEEDED|BUILD SUCCEEDED" build.log
+            -destination "$DEST" $SIM_SIGNING 2>&1 | tee build-tests.log | grep -E "error:|TEST BUILD (SUCCEEDED|FAILED)" || true
+          grep -q "TEST BUILD SUCCEEDED" build-tests.log
 
       - name: Unit tests (adaptive adjustments, weekly report)
         if: always() && steps.build.outcome == 'success'
@@ -120,6 +123,7 @@ jobs:
           name: compile-check-logs
           path: |
             build.log
+            build-tests.log
             test.log
             snapshot.log
           if-no-files-found: ignore
