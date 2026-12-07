@@ -1,9 +1,0 @@
-name: Probe Xcode
-on:
-  push:
-    branches: [probe]
-jobs:
-  probe:
-    runs-on: macos-26
-    steps:
-      - run: ls -d /Applications/Xcode*.app; xcodebuild -version; sw_vers
