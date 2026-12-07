@@ -1,0 +1,7 @@
+name: Probe Xcode
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: macos-26
+    steps:
+      - run: ls -d /Applications/Xcode*.app; xcodebuild -version; sw_vers
