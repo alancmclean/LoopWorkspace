@@ -1,5 +1,7 @@
 name: Probe Xcode
-on: workflow_dispatch
+on:
+  push:
+    branches: [probe]
 jobs:
   probe:
     runs-on: macos-26
