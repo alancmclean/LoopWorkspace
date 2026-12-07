@@ -77,7 +77,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_DIR="$PWD/screenshots" \
           xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
             -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING \
-            -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/WeeklyReportTests -only-testing:LoopTests/HomeStatsTests -only-testing:LoopTests/InsulinHistorySummaryTests -only-testing:LoopTests/HomeScreenshotTests 2>&1 \
+            -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/DosingStrengthTests -only-testing:LoopTests/WeeklyReportTests -only-testing:LoopTests/HomeStatsTests -only-testing:LoopTests/InsulinHistorySummaryTests -only-testing:LoopTests/HomeScreenshotTests 2>&1 \
             | tee test.log | grep -E "error:|Test Case .*(failed|skipped)|XCTAssert|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Executed" || true
           ls -la screenshots
           if ! grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log; then
