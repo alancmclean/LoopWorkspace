@@ -71,15 +71,38 @@ jobs:
       - name: Unit tests and home screenshots
         if: always() && steps.build.outcome == 'success'
         run: |
-          set -o pipefail
+          UDID="${{ steps.sim.outputs.udid }}"
           mkdir -p "$PWD/screenshots"
-          # TEST_RUNNER_* must be in the environment (not a build setting) to reach the tests.
-          TEST_RUNNER_SNAPSHOT_DIR="$PWD/screenshots" \
-          xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
-            -destination "id=${{ steps.sim.outputs.udid }}" $SIM_SIGNING \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \
-            -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/DosingStrengthTests -only-testing:LoopTests/WeeklyReportTests -only-testing:LoopTests/HomeStatsTests -only-testing:LoopTests/FoodPurchasesTests -only-testing:LoopTests/InsulinHistorySummaryTests -only-testing:LoopTests/HomeScreenshotTests 2>&1 \
-            | tee test.log | grep -E "error:|Test Case .*(failed|skipped)|XCTAssert|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Executed" || true
+          # Some runs hang outside any test (the simulator or the test host app), so each attempt
+          # gets 20 minutes. A hung attempt prints where it stopped, the simulator is restarted and
+          # the tests run once more.
+          run_tests() {
+            # TEST_RUNNER_* must be in the environment (not a build setting) to reach the tests.
+            TEST_RUNNER_SNAPSHOT_DIR="$PWD/screenshots" \
+            xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/DerivedData" -workspace LoopWorkspace.xcworkspace -scheme Loop \
+              -destination "id=$UDID" $SIM_SIGNING \
+              -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \
+              -only-testing:LoopTests/AdaptiveOverrideTests -only-testing:LoopTests/DosingStrengthTests -only-testing:LoopTests/WeeklyReportTests -only-testing:LoopTests/HomeStatsTests -only-testing:LoopTests/FoodPurchasesTests -only-testing:LoopTests/InsulinHistorySummaryTests -only-testing:LoopTests/HomeScreenshotTests \
+              > test.log 2>&1 &
+            local pid=$!
+            local waited=0
+            while kill -0 "$pid" 2>/dev/null; do
+              sleep 15; waited=$((waited + 15))
+              if [ "$waited" -ge 1200 ]; then
+                echo "::warning::Tests still running after 20 minutes: stopping this attempt"
+                echo "::group::Last lines before the hang"; tail -40 test.log; echo "::endgroup::"
+                kill "$pid" 2>/dev/null; sleep 10; kill -9 "$pid" 2>/dev/null
+                xcrun simctl shutdown "$UDID" || true
+                sleep 5
+                xcrun simctl boot "$UDID" || true
+                return 2
+              fi
+            done
+            wait "$pid" || true
+            grep -E "error:|Test Case .*(failed|skipped)|XCTAssert|TEST (EXECUTE )?(SUCCEEDED|FAILED)|Executed" test.log || true
+            return 0
+          }
+          run_tests || { echo "Second attempt"; rm -rf screenshots/*; run_tests || true; }
           ls -la screenshots
           if ! grep -qE "TEST (EXECUTE )?SUCCEEDED" test.log; then
             echo "::group::Why the tests failed"
